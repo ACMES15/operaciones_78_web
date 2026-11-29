@@ -9,6 +9,113 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:pdf/pdf.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+String _normalizeLabelEnviadas(dynamic value) => value
+    .toString()
+    .toLowerCase()
+    .replaceAll('\n', ' ')
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .replaceAll('.', '')
+    .replaceAll('(', '')
+    .replaceAll(')', '')
+    .trim();
+
+Map<String, dynamic> _buildPdfParamsFromSheetEnviadas(
+    Map<String, dynamic> sheet) {
+  const fullColumns = <String>[
+    'Docto',
+    'No. Manifiesto o Remisión',
+    'No. Documento',
+    'No. Pedido',
+    'No. Bultos',
+    'No. Alm.',
+    'Nombre Alm. destino',
+    'No. Contenedor (HU)',
+    'No. Proveedor',
+    'Nombre de Proveedor',
+    'SELLOS',
+  ];
+
+  const headers = <String>[
+    'No. Manifiesto o Remisión',
+    'No. Documento',
+    'No. Pedido',
+    'No. Bultos',
+    'No. Alm.',
+    'Nombre Alm. destino',
+    'No. Contenedor (HU)',
+    'No. Proveedor',
+    'Nombre de Proveedor',
+    'SELLOS',
+  ];
+
+  final rawHeaders = sheet['headers'] != null
+      ? List<String>.from(sheet['headers'])
+      : <String>[];
+  final rawRows = (sheet['rows'] as List?) ?? <dynamic>[];
+
+  final sourceIndexByCanonical = <String, int>{};
+  for (int i = 0; i < rawHeaders.length; i++) {
+    sourceIndexByCanonical[_normalizeLabelEnviadas(rawHeaders[i])] = i;
+  }
+
+  String getFromMapByHeader(Map row, String header) {
+    if (row.containsKey(header)) return (row[header] ?? '').toString();
+    final wanted = _normalizeLabelEnviadas(header);
+    for (final e in row.entries) {
+      if (_normalizeLabelEnviadas(e.key) == wanted) {
+        return (e.value ?? '').toString();
+      }
+    }
+    return '';
+  }
+
+  final data = rawRows.map((row) {
+    final ordered = <String>[];
+    if (row is List) {
+      final hasDocto = row.length >= fullColumns.length;
+      for (int i = 1; i < fullColumns.length; i++) {
+        final srcIdx = hasDocto ? i : i - 1;
+        ordered.add(srcIdx < row.length ? (row[srcIdx] ?? '').toString() : '');
+      }
+      return ordered;
+    }
+    if (row is Map) {
+      for (final h in headers) {
+        String value = getFromMapByHeader(row, h);
+        if (value.isEmpty) {
+          final srcIdx = sourceIndexByCanonical[_normalizeLabelEnviadas(h)];
+          if (srcIdx != null && srcIdx < fullColumns.length) {
+            value = getFromMapByHeader(row, fullColumns[srcIdx]);
+          }
+        }
+        ordered.add(value);
+      }
+      return ordered;
+    }
+    ordered.add(row.toString());
+    while (ordered.length < headers.length) {
+      ordered.add('');
+    }
+    return ordered;
+  }).toList();
+
+  return <String, dynamic>{
+    'headers': headers.toList(),
+    'data': data,
+    'origen': sheet['origen'] ?? '',
+    'fecha': sheet['fecha'] ?? '',
+    'caja': sheet['caja'] ?? '',
+    'tipo': sheet['tipo'] ?? '',
+    'numeroControl': sheet['numeroControl'] ?? '',
+  };
+}
+
+Future<Uint8List> generatePdfBytesFromSheetEnviadas(
+    Map<String, dynamic> sheet) async {
+  final params = _buildPdfParamsFromSheetEnviadas(sheet);
+  return generatePdfBytesEnviadas(params);
+}
+
 Future<Uint8List> generatePdfBytesEnviadas(Map<String, dynamic> params) async {
   // Eliminar columna 'Docto' solo para impresión PDF
   final headers = List<String>.from(params['headers'] as List);
@@ -30,6 +137,11 @@ Future<Uint8List> generatePdfBytesEnviadas(Map<String, dynamic> params) async {
   // Ajustar ancho relativo de columnas para mantener contenido visible.
   List<double> colWeights = List.filled(headers.length, 1);
   const double fontSize = 9.0;
+  final int sampleLimit = data.length > 140 ? 140 : data.length;
+  final int sampleStep = sampleLimit <= 0
+      ? 1
+      : ((data.length / sampleLimit).ceil()).clamp(1, data.length);
+
   for (int i = 0; i < headers.length; i++) {
     final h = headers[i];
     if (h == 'No. Manifiesto o Remisión') {
@@ -42,15 +154,16 @@ Future<Uint8List> generatePdfBytesEnviadas(Map<String, dynamic> params) async {
     }
     int maxLen = h.length;
     int nonEmptyCount = 0;
-    for (final row in data) {
+    for (int r = 0; r < data.length; r += sampleStep) {
+      final row = data[r];
       if (i < row.length) {
-        final cell = row[i].toString().trim();
+        final cell = row[i].trim();
         final l = cell.length;
         if (l > maxLen) maxLen = l;
         if (cell.isNotEmpty) nonEmptyCount++;
       }
     }
-    final int totalRows = data.isEmpty ? 1 : data.length;
+    final int totalRows = data.isEmpty ? 1 : sampleLimit;
     final double ratioFilled = nonEmptyCount / totalRows;
     double weight = (maxLen / 10).clamp(0.9, 3.4);
 
@@ -185,33 +298,39 @@ class HojaDeRutaEnviadasPage extends StatefulWidget {
 class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
   final Map<String, Uint8List> _sheetPrintPdfCache = <String, Uint8List>{};
 
-  String _rowSignature(List<String> row) {
-    if (row.isEmpty) return '';
-    final first = row.isNotEmpty ? row.first : '';
-    final last = row.length > 1 ? row.last : '';
-    return '${row.length}|$first|$last';
-  }
-
-  String _buildSheetPrintCacheKey(
-    Map<String, dynamic> sheet,
-    List<String> headers,
-    List<List<String>> data,
-  ) {
+  String _buildSheetPrintCacheKeyFast(Map<String, dynamic> sheet) {
     final id = (sheet['numeroControl'] ?? '').toString();
     final fecha = (sheet['fecha'] ?? '').toString();
     final caja = (sheet['caja'] ?? '').toString();
     final tipo = (sheet['tipo'] ?? '').toString();
     final origen = (sheet['origen'] ?? '').toString();
-    final head = data.isNotEmpty ? _rowSignature(data.first) : '';
-    final tail = data.length > 1 ? _rowSignature(data.last) : '';
+    final headersLen = (sheet['headers'] as List?)?.length ?? 0;
+    final rows = (sheet['rows'] as List?) ?? <dynamic>[];
+    final rowsLen = rows.length;
+
+    String compactRow(dynamic row) {
+      if (row is List) {
+        final first = row.isNotEmpty ? '${row.first}' : '';
+        final last = row.length > 1 ? '${row.last}' : '';
+        return 'L${row.length}|$first|$last';
+      }
+      if (row is Map) {
+        return 'M${row.length}|${row.values.take(2).join('|')}';
+      }
+      return '${row ?? ''}';
+    }
+
+    final head = rowsLen > 0 ? compactRow(rows.first) : '';
+    final tail = rowsLen > 1 ? compactRow(rows.last) : '';
+
     return [
       id,
       fecha,
       caja,
       tipo,
       origen,
-      'h:${headers.length}',
-      'r:${data.length}',
+      'h:$headersLen',
+      'r:$rowsLen',
       'a:$head',
       'z:$tail',
     ].join('||');
@@ -571,7 +690,7 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
               onPressed: () async {
                 Navigator.of(context).pop();
                 if (!mounted) return;
-                await _printSheet(this.context, sheet);
+                await _printSheet(sheet);
               },
             ),
             TextButton(
@@ -730,8 +849,7 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
     );
   }
 
-  Future<void> _printSheet(
-      BuildContext context, Map<String, dynamic> sheet) async {
+  Future<void> _printSheet(Map<String, dynamic> sheet) async {
     final uiContext = this.context;
     bool progressVisible = false;
 
@@ -745,115 +863,19 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
     }
 
     try {
-      String normalizeLabel(dynamic value) => value
-          .toString()
-          .toLowerCase()
-          .replaceAll('\n', ' ')
-          .replaceAll(RegExp(r'\s+'), ' ')
-          .replaceAll('.', '')
-          .replaceAll('(', '')
-          .replaceAll(')', '')
-          .trim();
-
-      const fullColumns = <String>[
-        'Docto',
-        'No. Manifiesto o Remisión',
-        'No. Documento',
-        'No. Pedido',
-        'No. Bultos',
-        'No. Alm.',
-        'Nombre Alm. destino',
-        'No. Contenedor (HU)',
-        'No. Proveedor',
-        'Nombre de Proveedor',
-        'SELLOS',
-      ];
-      const headers = <String>[
-        'No. Manifiesto o Remisión',
-        'No. Documento',
-        'No. Pedido',
-        'No. Bultos',
-        'No. Alm.',
-        'Nombre Alm. destino',
-        'No. Contenedor (HU)',
-        'No. Proveedor',
-        'Nombre de Proveedor',
-        'SELLOS',
-      ];
-
-      final rawHeaders =
-          sheet['headers'] != null ? List<String>.from(sheet['headers']) : [];
-      final rawRows = (sheet['rows'] as List?) ?? [];
-
-      final sourceIndexByCanonical = <String, int>{};
-      for (int i = 0; i < rawHeaders.length; i++) {
-        sourceIndexByCanonical[normalizeLabel(rawHeaders[i])] = i;
-      }
-
-      String getFromMapByHeader(Map row, String header) {
-        if (row.containsKey(header)) return (row[header] ?? '').toString();
-        final wanted = normalizeLabel(header);
-        for (final e in row.entries) {
-          if (normalizeLabel(e.key) == wanted) {
-            return (e.value ?? '').toString();
-          }
-        }
-        return '';
-      }
-
-      final data = rawRows.map((row) {
-        final ordered = <String>[];
-        if (row is List) {
-          final hasDocto = row.length >= fullColumns.length;
-          for (int i = 1; i < fullColumns.length; i++) {
-            final srcIdx = hasDocto ? i : i - 1;
-            ordered
-                .add(srcIdx < row.length ? (row[srcIdx] ?? '').toString() : '');
-          }
-          return ordered;
-        }
-        if (row is Map) {
-          for (final h in headers) {
-            String value = getFromMapByHeader(row, h);
-            if (value.isEmpty) {
-              final srcIdx = sourceIndexByCanonical[normalizeLabel(h)];
-              if (srcIdx != null && srcIdx < fullColumns.length) {
-                value = getFromMapByHeader(row, fullColumns[srcIdx]);
-              }
-            }
-            ordered.add(value);
-          }
-          return ordered;
-        }
-        ordered.add(row.toString());
-        while (ordered.length < headers.length) {
-          ordered.add('');
-        }
-        return ordered;
-      }).toList();
-
       if (kDebugMode) {
-        debugPrint(
-            'ENVIADAS print -> headers:${headers.length} rows:${data.length}');
+        final rowsLen = (sheet['rows'] as List?)?.length ?? 0;
+        debugPrint('ENVIADAS print -> rows:$rowsLen');
       }
 
-      final cacheKey = _buildSheetPrintCacheKey(sheet, headers, data);
-      final params = <String, dynamic>{
-        'headers': headers.toList(),
-        'data': data,
-        'origen': sheet['origen'] ?? '',
-        'fecha': sheet['fecha'] ?? '',
-        'caja': sheet['caja'] ?? '',
-        'tipo': sheet['tipo'] ?? '',
-        'numeroControl': sheet['numeroControl'] ?? '',
-      };
+      final cacheKey = _buildSheetPrintCacheKeyFast(sheet);
 
       Uint8List pdfBytes;
       final cached = _sheetPrintPdfCache[cacheKey];
       if (cached != null) {
         pdfBytes = cached;
       } else {
-        pdfBytes = await compute(generatePdfBytesEnviadas, params);
+        pdfBytes = await compute(generatePdfBytesFromSheetEnviadas, sheet);
         _sheetPrintPdfCache[cacheKey] = pdfBytes;
         if (_sheetPrintPdfCache.length > 20) {
           _sheetPrintPdfCache.remove(_sheetPrintPdfCache.keys.first);
@@ -1118,8 +1140,7 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
                                                   tooltip: 'Imprimir hoja',
                                                   onPressed: () async {
                                                     try {
-                                                      await _printSheet(
-                                                          context, sheet);
+                                                      await _printSheet(sheet);
                                                     } catch (e) {
                                                       ScaffoldMessenger.of(
                                                               context)
