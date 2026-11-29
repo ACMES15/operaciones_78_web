@@ -152,10 +152,15 @@ Future<Uint8List> generatePdfBytesEnviadas(Map<String, dynamic> params) async {
                           pw.Padding(
                             padding: const pw.EdgeInsets.symmetric(
                                 horizontal: 4, vertical: 4),
-                            child: pw.Text(
-                              i < entry.value.length ? entry.value[i] : '',
-                              style: pw.TextStyle(fontSize: fontSize),
-                              softWrap: true,
+                            child: pw.FittedBox(
+                              fit: pw.BoxFit.scaleDown,
+                              alignment: pw.Alignment.centerLeft,
+                              child: pw.Text(
+                                i < entry.value.length ? entry.value[i] : '',
+                                style: pw.TextStyle(fontSize: fontSize),
+                                softWrap: false,
+                                maxLines: 1,
+                              ),
                             ),
                           ),
                       ],
