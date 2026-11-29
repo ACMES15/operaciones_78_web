@@ -33,21 +33,36 @@ Future<Uint8List> generatePdfBytesEnviadas(Map<String, dynamic> params) async {
   for (int i = 0; i < headers.length; i++) {
     final h = headers[i];
     if (h == 'No. Manifiesto o Remisión') {
-      colWeights[i] = 1.0;
+      colWeights[i] = 1.2;
       continue;
     }
     if (h == 'SELLOS') {
-      colWeights[i] = 2.6;
+      colWeights[i] = 3.2;
       continue;
     }
     int maxLen = h.length;
+    int nonEmptyCount = 0;
     for (final row in data) {
       if (i < row.length) {
-        final l = row[i].toString().length;
+        final cell = row[i].toString().trim();
+        final l = cell.length;
         if (l > maxLen) maxLen = l;
+        if (cell.isNotEmpty) nonEmptyCount++;
       }
     }
-    colWeights[i] = (maxLen / 12).clamp(1.0, 2.8);
+    final int totalRows = data.isEmpty ? 1 : data.length;
+    final double ratioFilled = nonEmptyCount / totalRows;
+    double weight = (maxLen / 10).clamp(0.9, 3.4);
+
+    if (ratioFilled < 0.10) {
+      weight *= 0.55;
+    } else if (ratioFilled < 0.25) {
+      weight *= 0.72;
+    } else if (ratioFilled > 0.85) {
+      weight *= 1.20;
+    }
+
+    colWeights[i] = weight.clamp(0.55, 4.2);
   }
 
   pdf.addPage(
@@ -119,7 +134,8 @@ Future<Uint8List> generatePdfBytesEnviadas(Map<String, dynamic> params) async {
                             style: pw.TextStyle(
                                 fontWeight: pw.FontWeight.bold,
                                 fontSize: fontSize),
-                            softWrap: true,
+                            softWrap: false,
+                            maxLines: 1,
                           ),
                         ),
                       ),
@@ -139,7 +155,8 @@ Future<Uint8List> generatePdfBytesEnviadas(Map<String, dynamic> params) async {
                             child: pw.Text(
                               i < entry.value.length ? entry.value[i] : '',
                               style: pw.TextStyle(fontSize: fontSize),
-                              softWrap: true,
+                              softWrap: false,
+                              maxLines: 1,
                             ),
                           ),
                       ],
