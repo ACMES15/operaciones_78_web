@@ -297,6 +297,7 @@ class HojaDeRutaEnviadasPage extends StatefulWidget {
 
 class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
   final Map<String, Uint8List> _sheetPrintPdfCache = <String, Uint8List>{};
+  bool _isPrintingSheet = false;
 
   String _buildSheetPrintCacheKeyFast(Map<String, dynamic> sheet) {
     final id = (sheet['numeroControl'] ?? '').toString();
@@ -850,6 +851,9 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
   }
 
   Future<void> _printSheet(Map<String, dynamic> sheet) async {
+    if (_isPrintingSheet) return;
+    _isPrintingSheet = true;
+
     final uiContext = this.context;
     bool progressVisible = false;
 
@@ -876,12 +880,16 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
       if (cached != null) {
         pdfBytes = cached;
       } else {
-        try {
-          // Más estable: enviar parámetros ya normalizados al isolate.
-          pdfBytes = await compute(generatePdfBytesEnviadas, params);
-        } catch (_) {
-          // Respaldo: evitar bloqueo total si isolate no acepta el payload.
+        if (kIsWeb) {
+          // En web, compute puede no aportar y en algunos casos bloquea más.
           pdfBytes = await generatePdfBytesEnviadas(params);
+        } else {
+          try {
+            // En móvil/escritorio sí conviene isolate para no congelar UI.
+            pdfBytes = await compute(generatePdfBytesEnviadas, params);
+          } catch (_) {
+            pdfBytes = await generatePdfBytesEnviadas(params);
+          }
         }
         _sheetPrintPdfCache[cacheKey] = pdfBytes;
         if (_sheetPrintPdfCache.length > 20) {
@@ -894,8 +902,18 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
         progressVisible = false;
       }
 
-      await Printing.layoutPdf(
-          onLayout: (PdfPageFormat format) async => pdfBytes);
+      try {
+        await Printing.layoutPdf(
+          name: 'hoja_ruta_${sheet['numeroControl'] ?? ''}.pdf',
+          onLayout: (PdfPageFormat format) async => pdfBytes,
+        );
+      } catch (_) {
+        // Fallback: descarga/compartir PDF si la vista previa no abre.
+        await Printing.sharePdf(
+          bytes: pdfBytes,
+          filename: 'hoja_ruta_${sheet['numeroControl'] ?? ''}.pdf',
+        );
+      }
     } catch (e) {
       if (progressVisible && mounted) {
         Navigator.of(uiContext, rootNavigator: true).pop();
@@ -905,6 +923,8 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
         ScaffoldMessenger.of(uiContext)
             .showSnackBar(SnackBar(content: Text('Error al imprimir: $e')));
       }
+    } finally {
+      _isPrintingSheet = false;
     }
   }
 
