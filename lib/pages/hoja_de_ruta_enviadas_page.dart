@@ -299,19 +299,28 @@ class HojaDeRutaEnviadasPage extends StatefulWidget {
 class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
   final Map<String, Uint8List> _sheetPrintPdfCache = <String, Uint8List>{};
   bool _isPrintingSheet = false;
+  bool _isDownloadingSheet = false;
+
+  String _sheetPdfFileName(Map<String, dynamic> sheet) =>
+      'hoja_ruta_${sheet['numeroControl'] ?? ''}.pdf';
 
   Future<void> _downloadPdfOnWeb(Uint8List bytes, String fileName) async {
     final blob = html.Blob([bytes], 'application/pdf');
     final url = html.Url.createObjectUrlFromBlob(blob);
     final anchor = html.document.createElement('a') as html.AnchorElement
       ..href = url
+      ..target = '_blank'
       ..style.display = 'none'
       ..setAttribute('download', fileName);
 
     html.document.body?.children.add(anchor);
     anchor.click();
     anchor.remove();
-    html.Url.revokeObjectUrl(url);
+
+    // No revocar de inmediato: algunos navegadores cancelan la descarga.
+    Future.delayed(const Duration(seconds: 30), () {
+      html.Url.revokeObjectUrl(url);
+    });
   }
 
   String _buildSheetPrintCacheKeyFast(Map<String, dynamic> sheet) {
@@ -350,6 +359,89 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
       'a:$head',
       'z:$tail',
     ].join('||');
+  }
+
+  Future<Uint8List> _getSheetPdfBytes(Map<String, dynamic> sheet) async {
+    final cacheKey = _buildSheetPrintCacheKeyFast(sheet);
+    final cached = _sheetPrintPdfCache[cacheKey];
+    if (cached != null) return cached;
+
+    final params = _buildPdfParamsFromSheetEnviadas(sheet);
+    late final Uint8List pdfBytes;
+
+    if (kIsWeb) {
+      pdfBytes = await generatePdfBytesEnviadas(params);
+    } else {
+      try {
+        pdfBytes = await compute(generatePdfBytesEnviadas, params);
+      } catch (_) {
+        pdfBytes = await generatePdfBytesEnviadas(params);
+      }
+    }
+
+    _sheetPrintPdfCache[cacheKey] = pdfBytes;
+    if (_sheetPrintPdfCache.length > 20) {
+      _sheetPrintPdfCache.remove(_sheetPrintPdfCache.keys.first);
+    }
+    return pdfBytes;
+  }
+
+  Future<void> _downloadSheetPdf(Map<String, dynamic> sheet) async {
+    if (_isDownloadingSheet) return;
+    _isDownloadingSheet = true;
+
+    final uiContext = this.context;
+    bool progressVisible = false;
+    html.WindowBase? webTarget;
+
+    if (kIsWeb) {
+      webTarget = html.window.open('', '_blank');
+    }
+
+    if (mounted) {
+      showDialog(
+        context: uiContext,
+        barrierDismissible: false,
+        builder: (_) => const Center(child: CircularProgressIndicator()),
+      );
+      progressVisible = true;
+    }
+
+    try {
+      final pdfBytes = await _getSheetPdfBytes(sheet);
+      final fileName = _sheetPdfFileName(sheet);
+
+      if (progressVisible && mounted) {
+        Navigator.of(uiContext, rootNavigator: true).pop();
+        progressVisible = false;
+      }
+
+      if (kIsWeb) {
+        if (webTarget != null) {
+          final blob = html.Blob([pdfBytes], 'application/pdf');
+          final url = html.Url.createObjectUrlFromBlob(blob);
+          webTarget.location.href = url;
+          Future.delayed(const Duration(seconds: 30), () {
+            html.Url.revokeObjectUrl(url);
+          });
+        } else {
+          await _downloadPdfOnWeb(pdfBytes, fileName);
+        }
+      } else {
+        await Printing.sharePdf(bytes: pdfBytes, filename: fileName);
+      }
+    } catch (e) {
+      if (progressVisible && mounted) {
+        Navigator.of(uiContext, rootNavigator: true).pop();
+        progressVisible = false;
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(uiContext).showSnackBar(
+            SnackBar(content: Text('Error al descargar PDF: $e')));
+      }
+    } finally {
+      _isDownloadingSheet = false;
+    }
   }
 
   Future<void> _printCaratulaFromSheet(
@@ -709,6 +801,15 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
                 await _printSheet(sheet);
               },
             ),
+            ElevatedButton.icon(
+              icon: const Icon(Icons.download),
+              label: const Text('Descargar PDF'),
+              onPressed: () async {
+                Navigator.of(context).pop();
+                if (!mounted) return;
+                await _downloadSheetPdf(sheet);
+              },
+            ),
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
               child: const Text('Cerrar'),
@@ -869,6 +970,12 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
     if (_isPrintingSheet) return;
     _isPrintingSheet = true;
 
+    // Reservar una pestaña desde el gesto del usuario para evitar bloqueos del navegador.
+    html.WindowBase? webTarget;
+    if (kIsWeb) {
+      webTarget = html.window.open('', '_blank');
+    }
+
     final uiContext = this.context;
     bool progressVisible = false;
 
@@ -887,42 +994,28 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
         debugPrint('ENVIADAS print -> rows:$rowsLen');
       }
 
-      final cacheKey = _buildSheetPrintCacheKeyFast(sheet);
-      final params = _buildPdfParamsFromSheetEnviadas(sheet);
-
-      Uint8List pdfBytes;
-      final cached = _sheetPrintPdfCache[cacheKey];
-      if (cached != null) {
-        pdfBytes = cached;
-      } else {
-        if (kIsWeb) {
-          // En web, compute puede no aportar y en algunos casos bloquea más.
-          pdfBytes = await generatePdfBytesEnviadas(params);
-        } else {
-          try {
-            // En móvil/escritorio sí conviene isolate para no congelar UI.
-            pdfBytes = await compute(generatePdfBytesEnviadas, params);
-          } catch (_) {
-            pdfBytes = await generatePdfBytesEnviadas(params);
-          }
-        }
-        _sheetPrintPdfCache[cacheKey] = pdfBytes;
-        if (_sheetPrintPdfCache.length > 20) {
-          _sheetPrintPdfCache.remove(_sheetPrintPdfCache.keys.first);
-        }
-      }
+      final pdfBytes = await _getSheetPdfBytes(sheet);
 
       if (progressVisible && mounted) {
         Navigator.of(uiContext, rootNavigator: true).pop();
         progressVisible = false;
       }
 
-      final fileName = 'hoja_ruta_${sheet['numeroControl'] ?? ''}.pdf';
+      final fileName = _sheetPdfFileName(sheet);
 
       if (kIsWeb) {
         // En web, la vista previa de impresión suele congelarse con tablas grandes.
         // Flujo optimizado: descarga directa del PDF.
-        await _downloadPdfOnWeb(pdfBytes, fileName);
+        if (webTarget != null) {
+          final blob = html.Blob([pdfBytes], 'application/pdf');
+          final url = html.Url.createObjectUrlFromBlob(blob);
+          webTarget.location.href = url;
+          Future.delayed(const Duration(seconds: 30), () {
+            html.Url.revokeObjectUrl(url);
+          });
+        } else {
+          await _downloadPdfOnWeb(pdfBytes, fileName);
+        }
       } else {
         try {
           await Printing.layoutPdf(
@@ -1184,6 +1277,24 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
                                             trailing: Row(
                                               mainAxisSize: MainAxisSize.min,
                                               children: [
+                                                IconButton(
+                                                  icon: const Icon(
+                                                      Icons.download_rounded,
+                                                      color: Color(0xFF2D6A4F)),
+                                                  tooltip: 'Descargar PDF',
+                                                  onPressed: () async {
+                                                    try {
+                                                      await _downloadSheetPdf(
+                                                          sheet);
+                                                    } catch (e) {
+                                                      ScaffoldMessenger.of(
+                                                              context)
+                                                          .showSnackBar(SnackBar(
+                                                              content: Text(
+                                                                  'Error al descargar PDF: $e')));
+                                                    }
+                                                  },
+                                                ),
                                                 IconButton(
                                                   icon: const Icon(Icons.print,
                                                       color: Color(0xFF2D6A4F)),
