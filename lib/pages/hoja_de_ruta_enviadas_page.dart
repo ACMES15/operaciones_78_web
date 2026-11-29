@@ -902,17 +902,28 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
         progressVisible = false;
       }
 
-      try {
-        await Printing.layoutPdf(
-          name: 'hoja_ruta_${sheet['numeroControl'] ?? ''}.pdf',
-          onLayout: (PdfPageFormat format) async => pdfBytes,
-        );
-      } catch (_) {
-        // Fallback: descarga/compartir PDF si la vista previa no abre.
+      final fileName = 'hoja_ruta_${sheet['numeroControl'] ?? ''}.pdf';
+
+      if (kIsWeb) {
+        // En web, la vista previa de impresión suele congelarse con tablas grandes.
+        // Flujo optimizado: descargar el PDF y luego imprimir desde el visor del navegador.
         await Printing.sharePdf(
           bytes: pdfBytes,
-          filename: 'hoja_ruta_${sheet['numeroControl'] ?? ''}.pdf',
+          filename: fileName,
         );
+      } else {
+        try {
+          await Printing.layoutPdf(
+            name: fileName,
+            onLayout: (PdfPageFormat format) async => pdfBytes,
+          );
+        } catch (_) {
+          // Fallback: descarga/compartir PDF si la vista previa no abre.
+          await Printing.sharePdf(
+            bytes: pdfBytes,
+            filename: fileName,
+          );
+        }
       }
     } catch (e) {
       if (progressVisible && mounted) {
