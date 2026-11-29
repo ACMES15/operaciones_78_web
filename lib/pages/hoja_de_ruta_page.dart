@@ -9,6 +9,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:pdf/pdf.dart';
 import 'package:flutter/foundation.dart';
 import 'dart:typed_data';
+import 'package:universal_html/html.dart' as html;
 import '../utils/word_exporter.dart';
 import '../utils/firebase_cache_utils.dart';
 import '../utils/sheet_validator.dart';
@@ -194,6 +195,99 @@ Future<Uint8List> generatePdfBytes(Map<String, dynamic> params) async {
   return pdf.save();
 }
 
+Future<Uint8List> generatePdfBytesWebFast(Map<String, dynamic> params) async {
+  final headers = List<String>.from(params['headers'] as List);
+  final doctoIdx = headers.indexOf('Docto');
+  if (doctoIdx != -1) headers.removeAt(doctoIdx);
+
+  final data = List<List<String>>.from(params['data'] as List)
+      .map((row) => doctoIdx != -1 && row.length > doctoIdx
+          ? (List<String>.from(row)..removeAt(doctoIdx))
+          : row)
+      .toList();
+
+  final origen = params['origen'] as String? ?? '';
+  final fecha = params['fecha'] as String? ?? '';
+  final caja = params['caja'] as String? ?? '';
+  final tipo = params['tipo'] as String? ?? '';
+  final numeroControl = params['numeroControl'] as String? ?? '';
+
+  final pdf = pw.Document();
+
+  String compact(String value, {int max = 28}) {
+    final v = value.replaceAll('\n', ' ').trim();
+    if (v.length <= max) return v;
+    return '${v.substring(0, max - 1)}…';
+  }
+
+  pdf.addPage(
+    pw.MultiPage(
+      pageFormat: PdfPageFormat.letter.landscape,
+      margin: const pw.EdgeInsets.all(18),
+      build: (_) {
+        final widgets = <pw.Widget>[
+          pw.Text('Hoja de Ruta',
+              style:
+                  pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
+          pw.SizedBox(height: 4),
+          pw.Text('Origen: $origen'),
+          pw.Text('Caja: $caja   |   Fecha: $fecha'),
+          pw.Text('Tipo: $tipo   |   Control: $numeroControl'),
+          pw.SizedBox(height: 8),
+        ];
+
+        const int chunkSize = 80;
+        final normalizedHeaders =
+            headers.map((h) => compact(h, max: 24)).toList();
+
+        for (int start = 0; start < data.length; start += chunkSize) {
+          final end = (start + chunkSize) > data.length
+              ? data.length
+              : (start + chunkSize);
+
+          final rows = <List<String>>[];
+          for (int r = start; r < end; r++) {
+            final row = data[r];
+            rows.add([
+              for (int i = 0; i < headers.length; i++)
+                compact(i < row.length ? row[i] : ''),
+            ]);
+          }
+
+          widgets.add(
+            pw.Table.fromTextArray(
+              headers: normalizedHeaders,
+              data: rows,
+              headerStyle:
+                  pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold),
+              cellStyle: const pw.TextStyle(fontSize: 7),
+              headerDecoration:
+                  const pw.BoxDecoration(color: PdfColor.fromInt(0xFFE8F3EA)),
+              border: pw.TableBorder.all(color: PdfColors.grey500, width: 0.4),
+              cellPadding:
+                  const pw.EdgeInsets.symmetric(horizontal: 3, vertical: 3),
+              headerAlignment: pw.Alignment.centerLeft,
+              cellAlignment: pw.Alignment.centerLeft,
+            ),
+          );
+          widgets.add(pw.SizedBox(height: 6));
+        }
+
+        if (data.isEmpty) {
+          widgets.add(
+            pw.Text('Sin registros para imprimir.',
+                style: const pw.TextStyle(fontSize: 9)),
+          );
+        }
+
+        return widgets;
+      },
+    ),
+  );
+
+  return pdf.save();
+}
+
 class HojaDeRutaPage extends StatefulWidget {
   final String usuario;
   const HojaDeRutaPage({Key? key, required this.usuario}) : super(key: key);
@@ -203,6 +297,21 @@ class HojaDeRutaPage extends StatefulWidget {
 }
 
 class _HojaDeRutaPageState extends State<HojaDeRutaPage> {
+  Future<void> _downloadPdfOnWeb(Uint8List bytes, String fileName) async {
+    final blob = html.Blob([bytes], 'application/pdf');
+    final url = html.Url.createObjectUrlFromBlob(blob);
+    final anchor = html.document.createElement('a') as html.AnchorElement
+      ..href = url
+      ..style.display = 'none'
+      ..setAttribute('download', fileName);
+    html.document.body?.children.add(anchor);
+    anchor.click();
+    anchor.remove();
+    Future.delayed(const Duration(seconds: 30), () {
+      html.Url.revokeObjectUrl(url);
+    });
+  }
+
   // --- Navegación avanzada de celdas ---
   final Map<String, FocusNode> _cellFocusNodes = {};
 
@@ -720,7 +829,19 @@ class _HojaDeRutaPageState extends State<HojaDeRutaPage> {
         },
       ),
     );
-    await Printing.layoutPdf(onLayout: (format) async => pdf.save());
+    final bytes = await pdf.save();
+    final fileName = 'caratula_hoja_ruta_${numeroControl}.pdf';
+    if (kIsWeb) {
+      await _downloadPdfOnWeb(bytes, fileName);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text('PDF descargado. Ábrelo para imprimir.')),
+        );
+      }
+      return;
+    }
+    await Printing.layoutPdf(onLayout: (format) async => bytes);
   }
 
   Future<void> _printHojaRuta({Map<String, dynamic>? sheet}) async {
@@ -775,9 +896,31 @@ class _HojaDeRutaPageState extends State<HojaDeRutaPage> {
         builder: (_) => const Center(child: CircularProgressIndicator()));
 
     try {
-      // Generar bytes en isolate (usar función top-level)
-      final Uint8List pdfBytes = await compute(generatePdfBytes, params);
+      final String fileName =
+          'hoja_ruta_${params['numeroControl']?.toString() ?? ''}.pdf';
+
+      late final Uint8List pdfBytes;
+      if (kIsWeb) {
+        // En web, evitar preview de impresión para no congelar la app.
+        pdfBytes = await generatePdfBytesWebFast(params);
+      } else {
+        // Generar bytes en isolate (usar función top-level)
+        pdfBytes = await compute(generatePdfBytes, params);
+      }
+
       Navigator.of(context).pop(); // cerrar progreso
+
+      if (kIsWeb) {
+        await _downloadPdfOnWeb(pdfBytes, fileName);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('PDF descargado. Ábrelo para imprimir.'),
+            ),
+          );
+        }
+        return;
+      }
 
       if (_selectedPrinter != null) {
         // impresión directa a impresora seleccionada
