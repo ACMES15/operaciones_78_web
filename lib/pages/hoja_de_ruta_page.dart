@@ -47,7 +47,7 @@ Future<Uint8List> generatePdfBytes(Map<String, dynamic> params) async {
 
   // Ajustar ancho relativo de columnas para mantener contenido visible.
   List<double> colWeights = List.filled(headers.length, 1);
-  const double fontSize = 10.0;
+  const double fontSize = 9.0;
   for (int i = 0; i < headers.length; i++) {
     final h = headers[i];
     if (h == 'No. Manifiesto o Remisión') {
@@ -146,15 +146,15 @@ Future<Uint8List> generatePdfBytes(Map<String, dynamic> params) async {
                     for (int i = 0; i < headers.length; i++)
                       pw.Padding(
                         padding: const pw.EdgeInsets.symmetric(
-                            horizontal: 4, vertical: 5),
+                            horizontal: 3, vertical: 4),
                         child: pw.Center(
                           child: pw.Text(
                             headers[i].replaceAll('\n', ' '),
                             style: pw.TextStyle(
                                 fontWeight: pw.FontWeight.bold,
                                 fontSize: fontSize),
-                            softWrap: false,
-                            maxLines: 1,
+                            softWrap: true,
+                            maxLines: 2,
                           ),
                         ),
                       ),
@@ -170,12 +170,11 @@ Future<Uint8List> generatePdfBytes(Map<String, dynamic> params) async {
                         for (int i = 0; i < headers.length; i++)
                           pw.Padding(
                             padding: const pw.EdgeInsets.symmetric(
-                                horizontal: 4, vertical: 5),
+                                horizontal: 3, vertical: 4),
                             child: pw.Text(
                               i < entry.value.length ? entry.value[i] : '',
                               style: pw.TextStyle(fontSize: fontSize),
-                              softWrap: false,
-                              maxLines: 1,
+                              softWrap: true,
                             ),
                           ),
                       ],

@@ -29,7 +29,7 @@ Future<Uint8List> generatePdfBytesEnviadas(Map<String, dynamic> params) async {
 
   // Ajustar ancho relativo de columnas para mantener contenido visible.
   List<double> colWeights = List.filled(headers.length, 1);
-  const double fontSize = 10.0;
+  const double fontSize = 9.0;
   for (int i = 0; i < headers.length; i++) {
     final h = headers[i];
     if (h == 'No. Manifiesto o Remisión') {
@@ -134,8 +134,8 @@ Future<Uint8List> generatePdfBytesEnviadas(Map<String, dynamic> params) async {
                             style: pw.TextStyle(
                                 fontWeight: pw.FontWeight.bold,
                                 fontSize: fontSize),
-                            softWrap: false,
-                            maxLines: 1,
+                            softWrap: true,
+                            maxLines: 2,
                           ),
                         ),
                       ),
@@ -155,8 +155,7 @@ Future<Uint8List> generatePdfBytesEnviadas(Map<String, dynamic> params) async {
                             child: pw.Text(
                               i < entry.value.length ? entry.value[i] : '',
                               style: pw.TextStyle(fontSize: fontSize),
-                              softWrap: false,
-                              maxLines: 1,
+                              softWrap: true,
                             ),
                           ),
                       ],
