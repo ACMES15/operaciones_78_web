@@ -353,7 +353,7 @@ Future<Uint8List> generatePdfBytesEnviadasWebFast(
 
   final pdf = pw.Document();
 
-  String compact(String value, {int max = 40}) {
+  String compact(String value, {int max = 28}) {
     final v = value.replaceAll('\n', ' ').trim();
     if (v.length <= max) return v;
     return '${v.substring(0, max - 1)}…';
@@ -366,30 +366,62 @@ Future<Uint8List> generatePdfBytesEnviadasWebFast(
       build: (context) {
         final widgets = <pw.Widget>[
           pw.Text(
-            'Hoja de Ruta (rápido web)',
+            'Hoja de Ruta',
             style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold),
           ),
           pw.SizedBox(height: 4),
-          pw.Text(
-              'Origen: $origen  |  Caja: $caja  |  Fecha: $fecha  |  Tipo: $tipo  |  Control: $numeroControl'),
+          pw.Text('Origen: $origen'),
+          pw.Text('Caja: $caja   |   Fecha: $fecha'),
+          pw.Text('Tipo: $tipo   |   Control: $numeroControl'),
           pw.SizedBox(height: 8),
-          pw.Text(
-            headers.map((h) => compact(h, max: 22)).join(' | '),
-            style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold),
-          ),
-          pw.Divider(),
         ];
 
-        for (final row in data) {
-          final cols = <String>[];
-          for (int i = 0; i < headers.length; i++) {
-            cols.add(compact(i < row.length ? row[i] : '', max: 22));
+        const int chunkSize = 80;
+        final normalizedHeaders =
+            headers.map((h) => compact(h, max: 24)).toList();
+
+        for (int start = 0; start < data.length; start += chunkSize) {
+          final end = (start + chunkSize) > data.length
+              ? data.length
+              : (start + chunkSize);
+
+          final rows = <List<String>>[];
+          for (int r = start; r < end; r++) {
+            final row = data[r];
+            final cols = <String>[];
+            for (int i = 0; i < headers.length; i++) {
+              cols.add(compact(i < row.length ? row[i] : ''));
+            }
+            rows.add(cols);
           }
+
           widgets.add(
-            pw.Text(
-              cols.join(' | '),
-              style: const pw.TextStyle(fontSize: 7),
+            pw.Table.fromTextArray(
+              headers: normalizedHeaders,
+              data: rows,
+              headerStyle:
+                  pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold),
+              cellStyle: const pw.TextStyle(fontSize: 7),
+              headerDecoration:
+                  const pw.BoxDecoration(color: PdfColor.fromInt(0xFFE8F3EA)),
+              border: pw.TableBorder.all(
+                color: PdfColors.grey500,
+                width: 0.4,
+              ),
+              cellPadding:
+                  const pw.EdgeInsets.symmetric(horizontal: 3, vertical: 3),
+              headerAlignment: pw.Alignment.centerLeft,
+              cellAlignment: pw.Alignment.centerLeft,
             ),
+          );
+
+          widgets.add(pw.SizedBox(height: 6));
+        }
+
+        if (data.isEmpty) {
+          widgets.add(
+            pw.Text('Sin registros para imprimir.',
+                style: const pw.TextStyle(fontSize: 9)),
           );
         }
 
