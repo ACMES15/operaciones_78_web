@@ -333,6 +333,74 @@ Future<Uint8List> generatePdfBytesEnviadas(Map<String, dynamic> params) async {
   return pdf.save();
 }
 
+Future<Uint8List> generatePdfBytesEnviadasWebFast(
+    Map<String, dynamic> params) async {
+  final headers = List<String>.from(params['headers'] as List);
+  final doctoIdx = headers.indexOf('Docto');
+  if (doctoIdx != -1) headers.removeAt(doctoIdx);
+
+  final data = List<List<String>>.from(params['data'] as List)
+      .map((row) => doctoIdx != -1 && row.length > doctoIdx
+          ? (List<String>.from(row)..removeAt(doctoIdx))
+          : row)
+      .toList();
+
+  final origen = params['origen'] as String? ?? '';
+  final fecha = params['fecha'] as String? ?? '';
+  final caja = params['caja'] as String? ?? '';
+  final tipo = params['tipo'] as String? ?? '';
+  final numeroControl = params['numeroControl'] as String? ?? '';
+
+  final pdf = pw.Document();
+
+  String compact(String value, {int max = 40}) {
+    final v = value.replaceAll('\n', ' ').trim();
+    if (v.length <= max) return v;
+    return '${v.substring(0, max - 1)}…';
+  }
+
+  pdf.addPage(
+    pw.MultiPage(
+      pageFormat: PdfPageFormat.letter.landscape,
+      margin: const pw.EdgeInsets.all(18),
+      build: (context) {
+        final widgets = <pw.Widget>[
+          pw.Text(
+            'Hoja de Ruta (rápido web)',
+            style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold),
+          ),
+          pw.SizedBox(height: 4),
+          pw.Text(
+              'Origen: $origen  |  Caja: $caja  |  Fecha: $fecha  |  Tipo: $tipo  |  Control: $numeroControl'),
+          pw.SizedBox(height: 8),
+          pw.Text(
+            headers.map((h) => compact(h, max: 22)).join(' | '),
+            style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold),
+          ),
+          pw.Divider(),
+        ];
+
+        for (final row in data) {
+          final cols = <String>[];
+          for (int i = 0; i < headers.length; i++) {
+            cols.add(compact(i < row.length ? row[i] : '', max: 22));
+          }
+          widgets.add(
+            pw.Text(
+              cols.join(' | '),
+              style: const pw.TextStyle(fontSize: 7),
+            ),
+          );
+        }
+
+        return widgets;
+      },
+    ),
+  );
+
+  return pdf.save();
+}
+
 class HojaDeRutaEnviadasPage extends StatefulWidget {
   const HojaDeRutaEnviadasPage({super.key});
 
@@ -353,7 +421,6 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
     final url = html.Url.createObjectUrlFromBlob(blob);
     final anchor = html.document.createElement('a') as html.AnchorElement
       ..href = url
-      ..target = '_blank'
       ..style.display = 'none'
       ..setAttribute('download', fileName);
 
@@ -414,7 +481,8 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
     late final Uint8List pdfBytes;
 
     if (kIsWeb) {
-      pdfBytes = await generatePdfBytesEnviadas(params);
+      // Generador ligero para web (evita bloqueos por tablas complejas).
+      pdfBytes = await generatePdfBytesEnviadasWebFast(params);
     } else {
       try {
         pdfBytes = await compute(generatePdfBytesEnviadas, params);
