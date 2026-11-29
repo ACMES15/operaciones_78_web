@@ -570,7 +570,8 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
               label: const Text('Imprimir'),
               onPressed: () async {
                 Navigator.of(context).pop();
-                await _printSheet(context, sheet);
+                if (!mounted) return;
+                await _printSheet(this.context, sheet);
               },
             ),
             TextButton(
@@ -731,11 +732,12 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
 
   Future<void> _printSheet(
       BuildContext context, Map<String, dynamic> sheet) async {
+    final uiContext = this.context;
     bool progressVisible = false;
 
     if (mounted) {
       showDialog(
-        context: context,
+        context: uiContext,
         barrierDismissible: false,
         builder: (_) => const Center(child: CircularProgressIndicator()),
       );
@@ -858,16 +860,21 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
         }
       }
 
+      if (progressVisible && mounted) {
+        Navigator.of(uiContext, rootNavigator: true).pop();
+        progressVisible = false;
+      }
+
       await Printing.layoutPdf(
           onLayout: (PdfPageFormat format) async => pdfBytes);
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Error al imprimir: $e')));
-      }
-    } finally {
       if (progressVisible && mounted) {
-        Navigator.of(context, rootNavigator: true).pop();
+        Navigator.of(uiContext, rootNavigator: true).pop();
+        progressVisible = false;
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(uiContext)
+            .showSnackBar(SnackBar(content: Text('Error al imprimir: $e')));
       }
     }
   }

@@ -781,9 +781,15 @@ class _HojaDeRutaPageState extends State<HojaDeRutaPage> {
 
       if (_selectedPrinter != null) {
         // impresión directa a impresora seleccionada
-        await Printing.directPrintPdf(
-            printer: _selectedPrinter!,
-            onLayout: (PdfPageFormat format) async => pdfBytes);
+        try {
+          await Printing.directPrintPdf(
+              printer: _selectedPrinter!,
+              onLayout: (PdfPageFormat format) async => pdfBytes);
+        } catch (_) {
+          // Respaldo: abrir vista previa si la impresión directa falla
+          await Printing.layoutPdf(
+              onLayout: (PdfPageFormat format) async => pdfBytes);
+        }
       } else {
         // abrir diálogo nativo (usuario selecciona impresora)
         await Printing.layoutPdf(
