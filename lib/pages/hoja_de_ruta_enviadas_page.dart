@@ -869,13 +869,20 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
       }
 
       final cacheKey = _buildSheetPrintCacheKeyFast(sheet);
+      final params = _buildPdfParamsFromSheetEnviadas(sheet);
 
       Uint8List pdfBytes;
       final cached = _sheetPrintPdfCache[cacheKey];
       if (cached != null) {
         pdfBytes = cached;
       } else {
-        pdfBytes = await compute(generatePdfBytesFromSheetEnviadas, sheet);
+        try {
+          // Más estable: enviar parámetros ya normalizados al isolate.
+          pdfBytes = await compute(generatePdfBytesEnviadas, params);
+        } catch (_) {
+          // Respaldo: evitar bloqueo total si isolate no acepta el payload.
+          pdfBytes = await generatePdfBytesEnviadas(params);
+        }
         _sheetPrintPdfCache[cacheKey] = pdfBytes;
         if (_sheetPrintPdfCache.length > 20) {
           _sheetPrintPdfCache.remove(_sheetPrintPdfCache.keys.first);
