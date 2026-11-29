@@ -27,17 +27,17 @@ Future<Uint8List> generatePdfBytesEnviadas(Map<String, dynamic> params) async {
 
   final pdf = pw.Document();
 
-  // Ajustar ancho de columnas: 'No. Manifiesto o Remisión' angosta, 'SELLOS' ancha
-  List<double> colWidths = List.filled(headers.length, 0);
+  // Ajustar ancho relativo de columnas para mantener contenido visible.
+  List<double> colWeights = List.filled(headers.length, 1);
   const double fontSize = 10.0;
   for (int i = 0; i < headers.length; i++) {
     final h = headers[i];
     if (h == 'No. Manifiesto o Remisión') {
-      colWidths[i] = 60; // más angosta
+      colWeights[i] = 1.0;
       continue;
     }
     if (h == 'SELLOS') {
-      colWidths[i] = 160; // más ancha
+      colWeights[i] = 2.6;
       continue;
     }
     int maxLen = h.length;
@@ -47,7 +47,7 @@ Future<Uint8List> generatePdfBytesEnviadas(Map<String, dynamic> params) async {
         if (l > maxLen) maxLen = l;
       }
     }
-    colWidths[i] = (maxLen * 7.5).clamp(40, 120);
+    colWeights[i] = (maxLen / 12).clamp(1.0, 2.8);
   }
 
   pdf.addPage(
@@ -85,51 +85,61 @@ Future<Uint8List> generatePdfBytesEnviadas(Map<String, dynamic> params) async {
         pw.SizedBox(height: 16),
         if (headers.isNotEmpty)
           pw.Container(
-            width: headers.fold<double>(
-                    0, (a, b) => a + colWidths[headers.indexOf(b)]) +
-                headers.length * 4,
             alignment: pw.Alignment.centerLeft,
             padding: const pw.EdgeInsets.symmetric(horizontal: 0, vertical: 4),
             child: pw.Table(
-              border: pw.TableBorder.symmetric(
-                inside: pw.BorderSide(color: PdfColors.grey300, width: 0.5),
-                outside: pw.BorderSide.none,
+              border: pw.TableBorder(
+                top: pw.BorderSide(color: PdfColors.grey900, width: 1.0),
+                bottom: pw.BorderSide(color: PdfColors.grey900, width: 1.0),
+                left: pw.BorderSide(color: PdfColors.grey900, width: 1.0),
+                right: pw.BorderSide(color: PdfColors.grey900, width: 1.0),
+                horizontalInside:
+                    pw.BorderSide(color: PdfColors.grey500, width: 0.55),
+                verticalInside:
+                    pw.BorderSide(color: PdfColors.grey500, width: 0.55),
               ),
               defaultVerticalAlignment: pw.TableCellVerticalAlignment.middle,
               columnWidths: {
                 for (int i = 0; i < headers.length; i++)
-                  i: pw.FixedColumnWidth(colWidths[i]),
+                  i: pw.FlexColumnWidth(colWeights[i]),
               },
               children: [
                 pw.TableRow(
                   decoration: const pw.BoxDecoration(
-                      color: PdfColor.fromInt(0xFFE8F5E9)),
+                    color: PdfColor.fromInt(0xFFCFE8D2),
+                  ),
                   children: [
                     for (int i = 0; i < headers.length; i++)
                       pw.Padding(
                         padding: const pw.EdgeInsets.symmetric(
-                            horizontal: 2, vertical: 1),
-                        child: pw.Text(
-                          headers[i].replaceAll('\n', ' '),
-                          style: pw.TextStyle(
-                              fontWeight: pw.FontWeight.bold,
-                              fontSize: fontSize),
-                          maxLines: 1,
+                            horizontal: 4, vertical: 4),
+                        child: pw.Center(
+                          child: pw.Text(
+                            headers[i].replaceAll('\n', ' '),
+                            style: pw.TextStyle(
+                                fontWeight: pw.FontWeight.bold,
+                                fontSize: fontSize),
+                            softWrap: true,
+                          ),
                         ),
                       ),
                   ],
                 ),
-                ...data.map((fila) => pw.TableRow(
+                ...data.asMap().entries.map((entry) => pw.TableRow(
+                      decoration: pw.BoxDecoration(
+                        color: entry.key.isEven
+                            ? PdfColors.white
+                            : const PdfColor.fromInt(0xFFF5F7F5),
+                      ),
                       children: [
                         for (int i = 0; i < headers.length; i++)
                           pw.Padding(
                             padding: const pw.EdgeInsets.symmetric(
-                                horizontal: 2, vertical: 1),
+                                horizontal: 4, vertical: 4),
                             child: pw.Text(
-                              (i < fila.length ? fila[i] : '')
-                                  .replaceAll('\n', ' '),
+                              i < entry.value.length ? entry.value[i] : '',
                               style: pw.TextStyle(fontSize: fontSize),
-                              maxLines: 1,
+                              softWrap: true,
                             ),
                           ),
                       ],
