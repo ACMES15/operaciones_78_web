@@ -8,6 +8,7 @@ import 'package:printing/printing.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:pdf/pdf.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:universal_html/html.dart' as html;
 
 String _normalizeLabelEnviadas(dynamic value) => value
     .toString()
@@ -298,6 +299,20 @@ class HojaDeRutaEnviadasPage extends StatefulWidget {
 class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
   final Map<String, Uint8List> _sheetPrintPdfCache = <String, Uint8List>{};
   bool _isPrintingSheet = false;
+
+  Future<void> _downloadPdfOnWeb(Uint8List bytes, String fileName) async {
+    final blob = html.Blob([bytes], 'application/pdf');
+    final url = html.Url.createObjectUrlFromBlob(blob);
+    final anchor = html.document.createElement('a') as html.AnchorElement
+      ..href = url
+      ..style.display = 'none'
+      ..setAttribute('download', fileName);
+
+    html.document.body?.children.add(anchor);
+    anchor.click();
+    anchor.remove();
+    html.Url.revokeObjectUrl(url);
+  }
 
   String _buildSheetPrintCacheKeyFast(Map<String, dynamic> sheet) {
     final id = (sheet['numeroControl'] ?? '').toString();
@@ -906,11 +921,8 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
 
       if (kIsWeb) {
         // En web, la vista previa de impresión suele congelarse con tablas grandes.
-        // Flujo optimizado: descargar el PDF y luego imprimir desde el visor del navegador.
-        await Printing.sharePdf(
-          bytes: pdfBytes,
-          filename: fileName,
-        );
+        // Flujo optimizado: descarga directa del PDF.
+        await _downloadPdfOnWeb(pdfBytes, fileName);
       } else {
         try {
           await Printing.layoutPdf(
