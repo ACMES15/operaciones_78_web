@@ -213,27 +213,24 @@ Future<Uint8List> generatePdfBytesEnviadas(Map<String, dynamic> params) async {
         ),
         pw.SizedBox(height: 16),
         if (headers.isNotEmpty)
-          pw.Container(
-            alignment: pw.Alignment.centerLeft,
-            padding: const pw.EdgeInsets.symmetric(horizontal: 0, vertical: 4),
-            child: pw.Table(
-              border: pw.TableBorder(
-                top: pw.BorderSide(color: PdfColors.grey900, width: 1.0),
-                bottom: pw.BorderSide(color: PdfColors.grey900, width: 1.0),
-                left: pw.BorderSide(color: PdfColors.grey900, width: 1.0),
-                right: pw.BorderSide(color: PdfColors.grey900, width: 1.0),
-                horizontalInside:
-                    pw.BorderSide(color: PdfColors.grey500, width: 0.55),
-                verticalInside:
-                    pw.BorderSide(color: PdfColors.grey500, width: 0.55),
-              ),
-              defaultVerticalAlignment: pw.TableCellVerticalAlignment.middle,
-              columnWidths: {
-                for (int i = 0; i < headers.length; i++)
-                  i: pw.FlexColumnWidth(colWeights[i]),
-              },
-              children: [
-                pw.TableRow(
+          ...() {
+            const int chunkSize = 60;
+            final border = pw.TableBorder(
+              top: pw.BorderSide(color: PdfColors.grey900, width: 1.0),
+              bottom: pw.BorderSide(color: PdfColors.grey900, width: 1.0),
+              left: pw.BorderSide(color: PdfColors.grey900, width: 1.0),
+              right: pw.BorderSide(color: PdfColors.grey900, width: 1.0),
+              horizontalInside:
+                  pw.BorderSide(color: PdfColors.grey500, width: 0.55),
+              verticalInside:
+                  pw.BorderSide(color: PdfColors.grey500, width: 0.55),
+            );
+            final columnWidths = <int, pw.TableColumnWidth>{
+              for (int i = 0; i < headers.length; i++)
+                i: pw.FlexColumnWidth(colWeights[i]),
+            };
+
+            pw.TableRow buildHeaderRow() => pw.TableRow(
                   decoration: const pw.BoxDecoration(
                     color: PdfColor.fromInt(0xFFCFE8D2),
                   ),
@@ -254,34 +251,81 @@ Future<Uint8List> generatePdfBytesEnviadas(Map<String, dynamic> params) async {
                         ),
                       ),
                   ],
-                ),
-                ...data.asMap().entries.map((entry) => pw.TableRow(
-                      decoration: pw.BoxDecoration(
-                        color: entry.key.isEven
-                            ? PdfColors.white
-                            : const PdfColor.fromInt(0xFFF5F7F5),
-                      ),
-                      children: [
-                        for (int i = 0; i < headers.length; i++)
-                          pw.Padding(
-                            padding: const pw.EdgeInsets.symmetric(
-                                horizontal: 4, vertical: 4),
-                            child: pw.FittedBox(
-                              fit: pw.BoxFit.scaleDown,
-                              alignment: pw.Alignment.centerLeft,
-                              child: pw.Text(
-                                i < entry.value.length ? entry.value[i] : '',
-                                style: pw.TextStyle(fontSize: fontSize),
-                                softWrap: false,
-                                maxLines: 1,
-                              ),
-                            ),
+                );
+
+            final widgets = <pw.Widget>[];
+            for (int start = 0; start < data.length; start += chunkSize) {
+              final end = (start + chunkSize) > data.length
+                  ? data.length
+                  : (start + chunkSize);
+              final chunk = data.sublist(start, end);
+
+              widgets.add(
+                pw.Container(
+                  alignment: pw.Alignment.centerLeft,
+                  padding:
+                      const pw.EdgeInsets.symmetric(horizontal: 0, vertical: 4),
+                  child: pw.Table(
+                    border: border,
+                    defaultVerticalAlignment:
+                        pw.TableCellVerticalAlignment.middle,
+                    columnWidths: columnWidths,
+                    children: [
+                      buildHeaderRow(),
+                      ...chunk.asMap().entries.map((entry) {
+                        final globalRowIndex = start + entry.key;
+                        return pw.TableRow(
+                          decoration: pw.BoxDecoration(
+                            color: globalRowIndex.isEven
+                                ? PdfColors.white
+                                : const PdfColor.fromInt(0xFFF5F7F5),
                           ),
-                      ],
-                    )),
-              ],
-            ),
-          ),
+                          children: [
+                            for (int i = 0; i < headers.length; i++)
+                              pw.Padding(
+                                padding: const pw.EdgeInsets.symmetric(
+                                    horizontal: 4, vertical: 4),
+                                child: pw.FittedBox(
+                                  fit: pw.BoxFit.scaleDown,
+                                  alignment: pw.Alignment.centerLeft,
+                                  child: pw.Text(
+                                    i < entry.value.length
+                                        ? entry.value[i]
+                                        : '',
+                                    style: pw.TextStyle(fontSize: fontSize),
+                                    softWrap: false,
+                                    maxLines: 1,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        );
+                      }),
+                    ],
+                  ),
+                ),
+              );
+            }
+
+            if (widgets.isEmpty) {
+              widgets.add(
+                pw.Container(
+                  alignment: pw.Alignment.centerLeft,
+                  padding:
+                      const pw.EdgeInsets.symmetric(horizontal: 0, vertical: 4),
+                  child: pw.Table(
+                    border: border,
+                    defaultVerticalAlignment:
+                        pw.TableCellVerticalAlignment.middle,
+                    columnWidths: columnWidths,
+                    children: [buildHeaderRow()],
+                  ),
+                ),
+              );
+            }
+
+            return widgets;
+          }(),
       ],
     ),
   );
@@ -392,11 +436,6 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
 
     final uiContext = this.context;
     bool progressVisible = false;
-    html.WindowBase? webTarget;
-
-    if (kIsWeb) {
-      webTarget = html.window.open('', '_blank');
-    }
 
     if (mounted) {
       showDialog(
@@ -405,6 +444,8 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
         builder: (_) => const Center(child: CircularProgressIndicator()),
       );
       progressVisible = true;
+      // Permite que el loader se pinte antes del trabajo pesado.
+      await Future<void>.delayed(const Duration(milliseconds: 16));
     }
 
     try {
@@ -417,16 +458,7 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
       }
 
       if (kIsWeb) {
-        if (webTarget != null) {
-          final blob = html.Blob([pdfBytes], 'application/pdf');
-          final url = html.Url.createObjectUrlFromBlob(blob);
-          webTarget.location.href = url;
-          Future.delayed(const Duration(seconds: 30), () {
-            html.Url.revokeObjectUrl(url);
-          });
-        } else {
-          await _downloadPdfOnWeb(pdfBytes, fileName);
-        }
+        await _downloadPdfOnWeb(pdfBytes, fileName);
       } else {
         await Printing.sharePdf(bytes: pdfBytes, filename: fileName);
       }
@@ -970,12 +1002,6 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
     if (_isPrintingSheet) return;
     _isPrintingSheet = true;
 
-    // Reservar una pestaña desde el gesto del usuario para evitar bloqueos del navegador.
-    html.WindowBase? webTarget;
-    if (kIsWeb) {
-      webTarget = html.window.open('', '_blank');
-    }
-
     final uiContext = this.context;
     bool progressVisible = false;
 
@@ -986,6 +1012,8 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
         builder: (_) => const Center(child: CircularProgressIndicator()),
       );
       progressVisible = true;
+      // Permite que el loader se pinte antes del trabajo pesado.
+      await Future<void>.delayed(const Duration(milliseconds: 16));
     }
 
     try {
@@ -1004,18 +1032,8 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
       final fileName = _sheetPdfFileName(sheet);
 
       if (kIsWeb) {
-        // En web, la vista previa de impresión suele congelarse con tablas grandes.
-        // Flujo optimizado: descarga directa del PDF.
-        if (webTarget != null) {
-          final blob = html.Blob([pdfBytes], 'application/pdf');
-          final url = html.Url.createObjectUrlFromBlob(blob);
-          webTarget.location.href = url;
-          Future.delayed(const Duration(seconds: 30), () {
-            html.Url.revokeObjectUrl(url);
-          });
-        } else {
-          await _downloadPdfOnWeb(pdfBytes, fileName);
-        }
+        // En web, para evitar bloqueos de vista previa se descarga directo.
+        await _downloadPdfOnWeb(pdfBytes, fileName);
       } else {
         try {
           await Printing.layoutPdf(
