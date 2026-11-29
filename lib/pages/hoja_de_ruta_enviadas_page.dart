@@ -183,6 +183,40 @@ class HojaDeRutaEnviadasPage extends StatefulWidget {
 }
 
 class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
+  final Map<String, Uint8List> _sheetPrintPdfCache = <String, Uint8List>{};
+
+  String _rowSignature(List<String> row) {
+    if (row.isEmpty) return '';
+    final first = row.isNotEmpty ? row.first : '';
+    final last = row.length > 1 ? row.last : '';
+    return '${row.length}|$first|$last';
+  }
+
+  String _buildSheetPrintCacheKey(
+    Map<String, dynamic> sheet,
+    List<String> headers,
+    List<List<String>> data,
+  ) {
+    final id = (sheet['numeroControl'] ?? '').toString();
+    final fecha = (sheet['fecha'] ?? '').toString();
+    final caja = (sheet['caja'] ?? '').toString();
+    final tipo = (sheet['tipo'] ?? '').toString();
+    final origen = (sheet['origen'] ?? '').toString();
+    final head = data.isNotEmpty ? _rowSignature(data.first) : '';
+    final tail = data.length > 1 ? _rowSignature(data.last) : '';
+    return [
+      id,
+      fecha,
+      caja,
+      tipo,
+      origen,
+      'h:${headers.length}',
+      'r:${data.length}',
+      'a:$head',
+      'z:$tail',
+    ].join('||');
+  }
+
   Future<void> _printCaratulaFromSheet(
       BuildContext context, Map<String, dynamic> sheet) async {
     String normalizeLabel(dynamic value) => value
@@ -697,6 +731,17 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
 
   Future<void> _printSheet(
       BuildContext context, Map<String, dynamic> sheet) async {
+    bool progressVisible = false;
+
+    if (mounted) {
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const Center(child: CircularProgressIndicator()),
+      );
+      progressVisible = true;
+    }
+
     try {
       String normalizeLabel(dynamic value) => value
           .toString()
@@ -786,11 +831,11 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
       }).toList();
 
       if (kDebugMode) {
-        debugPrint('ENVIADAS print rawHeaders: $rawHeaders');
-        debugPrint('ENVIADAS print headers: $headers');
-        if (data.isNotEmpty) debugPrint('ENVIADAS print row0: ${data.first}');
+        debugPrint(
+            'ENVIADAS print -> headers:${headers.length} rows:${data.length}');
       }
 
+      final cacheKey = _buildSheetPrintCacheKey(sheet, headers, data);
       final params = <String, dynamic>{
         'headers': headers.toList(),
         'data': data,
@@ -801,13 +846,29 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
         'numeroControl': sheet['numeroControl'] ?? '',
       };
 
-      final Uint8List pdfBytes =
-          await compute(generatePdfBytesEnviadas, params);
+      Uint8List pdfBytes;
+      final cached = _sheetPrintPdfCache[cacheKey];
+      if (cached != null) {
+        pdfBytes = cached;
+      } else {
+        pdfBytes = await compute(generatePdfBytesEnviadas, params);
+        _sheetPrintPdfCache[cacheKey] = pdfBytes;
+        if (_sheetPrintPdfCache.length > 20) {
+          _sheetPrintPdfCache.remove(_sheetPrintPdfCache.keys.first);
+        }
+      }
+
       await Printing.layoutPdf(
           onLayout: (PdfPageFormat format) async => pdfBytes);
     } catch (e) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Error al imprimir: $e')));
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Error al imprimir: $e')));
+      }
+    } finally {
+      if (progressVisible && mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+      }
     }
   }
 
@@ -836,7 +897,9 @@ class _HojaDeRutaEnviadasPageState extends State<HojaDeRutaEnviadasPage> {
           final fb = DateTime.tryParse(b['fecha'] ?? '') ?? DateTime(2000);
           return fb.compareTo(fa);
         });
-        debugPrint('Hojas de ruta individuales (sent):\n' + sent.toString());
+        if (kDebugMode && sent.length <= 5) {
+          debugPrint('Hojas de ruta individuales (sent):\n$sent');
+        }
         List<Map<String, dynamic>> filtered = List.from(sent);
 
         return StatefulBuilder(
